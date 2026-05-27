@@ -116,6 +116,7 @@ class FlowLinkUsageCollector
 
     nlohmann::json getFlowInfoJson();
     nlohmann::json getTopKFlowInfoJson(int k);
+    void handleAggregatedSFlowJson(const nlohmann::json& payload);
 
     /**
      * @brief Replace the entire (src,dst)->Path map using a vector of paths.

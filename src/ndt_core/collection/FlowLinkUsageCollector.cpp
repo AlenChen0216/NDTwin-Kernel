@@ -671,12 +671,246 @@ FlowLinkUsageCollector::workerLoop(size_t qid)
 }
 
 void
+FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
+{
+    const int64_t nowSteady = utils::getCurrentTimeMillisSteadyClock();
+    const int64_t nowSystem = utils::getCurrentTimeMillisSystemClock();
+    const uint8_t TCP_ACK_FLAG = 0x10;
+    const uint32_t PURE_ACK_SIZE_THRESHOLD = 80;
+
+    if (payload.contains("counterMap") && payload["counterMap"].is_array())
+    {
+        for (const auto& sample : payload["counterMap"])
+        {
+            uint32_t agentIp = 0;
+            const auto agentIpIt = sample.find("agent_ip");
+            if (agentIpIt != sample.end())
+            {
+                try
+                {
+                    if (agentIpIt->is_string())
+                    {
+                        agentIp = utils::ipStringToUint32(agentIpIt->get<std::string>());
+                    }
+                    else
+                    {
+                        agentIp = agentIpIt->get<uint32_t>();
+                    }
+                }
+                catch (const std::exception& e)
+                {
+                    SPDLOG_LOGGER_WARN(Logger::instance(),
+                                       "Skipping JSON counter sample with invalid agent_ip: {}",
+                                       e.what());
+                    continue;
+                }
+            }
+
+            const uint32_t interfaceIndex = sample.value("if_idx", 0U);
+            const uint64_t interfaceSpeed = sample.value("if_speed", 0ULL);
+            const uint64_t inputOctets = sample.value("in_octets", 0ULL);
+            const uint64_t outputOctets = sample.value("out_octets", 0ULL);
+            const pair<uint32_t, uint32_t> agentIpAndPort(agentIp, interfaceIndex);
+
+            uint64_t leftIn = 0;
+            uint64_t leftOut = 0;
+            bool shouldUpdateTopo = false;
+
+            {
+                std::unique_lock<std::shared_mutex> lk(m_counterReportsMutex);
+                auto& st = m_counterReports[agentIpAndPort];
+                const int64_t interval = (nowSteady - st.lastReportTimestampInMilliseconds) / 1000;
+
+                if (interval > 0 && st.lastReportTimestampInMilliseconds != 0)
+                {
+                    uint64_t avgIn = 0;
+                    uint64_t avgOut = 0;
+                    bool inNoOverflow = false;
+                    bool outNoOverflow = false;
+
+                    if (inputOctets >= st.lastReceivedInputOctets)
+                    {
+                        avgIn = (inputOctets - st.lastReceivedInputOctets) * 8 / interval;
+                        inNoOverflow = true;
+                    }
+                    if (outputOctets >= st.lastReceivedOutputOctets)
+                    {
+                        avgOut = (outputOctets - st.lastReceivedOutputOctets) * 8 / interval;
+                        outNoOverflow = true;
+                    }
+
+                    leftIn = (avgIn > interfaceSpeed) ? 0 : (interfaceSpeed - avgIn);
+                    leftOut = (avgOut > interfaceSpeed) ? 0 : (interfaceSpeed - avgOut);
+                    shouldUpdateTopo = inNoOverflow && outNoOverflow;
+
+                    SPDLOG_LOGGER_TRACE(Logger::instance(),
+                                        "JSON left_in in SFlow Collector: {} (bps)",
+                                        leftIn);
+                    SPDLOG_LOGGER_TRACE(Logger::instance(),
+                                        "JSON left_out in SFlow Collector: {} (bps)",
+                                        leftOut);
+                }
+
+                st.lastReportTimestampInMilliseconds = nowSteady;
+                st.lastReceivedInputOctets = inputOctets;
+                st.lastReceivedOutputOctets = outputOctets;
+            }
+
+            if (shouldUpdateTopo)
+            {
+                std::unique_lock<std::shared_mutex> lk(m_topologyMutex);
+                m_topologyAndFlowMonitor->updateLinkInfo(agentIpAndPort,
+                                                         leftIn,
+                                                         leftOut,
+                                                         interfaceSpeed);
+            }
+        }
+    }
+
+    if (payload.contains("flowMap") && payload["flowMap"].is_array())
+    {
+        for (const auto& flowMap : payload["flowMap"])
+        {
+            const uint32_t srcIp = flowMap.value("src_ip", 0U);
+            const uint32_t dstIp = flowMap.value("dst_ip", 0U);
+            const uint16_t srcPort = flowMap.value("src_port", 0U);
+            const uint16_t dstPort = flowMap.value("dst_port", 0U);
+            const uint8_t protocol = flowMap.value("protocol", 0U);
+
+            if (protocol != 6 && protocol != 17 && protocol != 1)
+            {
+                continue;
+            }
+
+            FlowKey key = {};
+            if (protocol != 1)
+            {
+                key = {srcIp, dstIp, srcPort, dstPort, protocol};
+            }
+            else
+            {
+                // JSON ICMP uses src_port as type and dst_port as code.
+                key = {srcIp, dstIp, srcPort, dstPort, protocol};
+            }
+
+            if (!flowMap.contains("agent") || !flowMap["agent"].is_array())
+            {
+                continue;
+            }
+
+            for (const auto& agentData : flowMap["agent"])
+            {
+                const uint32_t agentIp = agentData.value("aip", 0U);
+                uint32_t inputPort = agentData.value("in_if", 0U);
+                uint32_t outputPort = agentData.value("out_if", 0U);
+                const uint32_t frameLength = agentData.value("frame_length", 0U);
+                const uint32_t samplingRate = agentData.value("sampling_rate", 1U);
+                const uint8_t tcpFlag = agentData.value("tcp_flag", 0U);
+
+                if (m_mode == utils::MININET)
+                {
+                    std::unique_lock lock(m_ifIndexMapMutex);
+                    inputPort = m_ifIndexToOfportMap[inputPort];
+                    outputPort = m_ifIndexToOfportMap[outputPort];
+                }
+
+                const bool isIngress = (inputPort != 0);
+                const uint32_t relevantPort = isIngress ? inputPort : outputPort;
+                AgentKey agentKey = {agentIp, relevantPort};
+
+                if (m_mode == utils::MININET)
+                {
+                    std::unique_lock<std::shared_mutex> lk(m_counterReportsMutex);
+                    m_counterReports[make_pair(agentIp, relevantPort)]
+                        .inputByteCountOnALinkMultiplySampingRate +=
+                        uint64_t(frameLength) * samplingRate;
+                }
+
+                const bool isAckPacket = (protocol == 6 && (tcpFlag & TCP_ACK_FLAG) != 0);
+                const bool isPureAck =
+                    protocol == 6 && isAckPacket && frameLength < PURE_ACK_SIZE_THRESHOLD;
+
+                {
+                    std::unique_lock<std::shared_mutex> lk(m_flowInfoTableMutex);
+                    auto& info = m_flowInfoTable[key];
+                    if (info.startTime == 0)
+                    {
+                        info.startTime = nowSystem;
+                    }
+                    info.endTime = nowSystem;
+                    info.isAck = isAckPacket;
+                    info.isPureAck = isPureAck;
+
+                    auto& stats = info.agentFlowStats[agentKey];
+                    stats.samplingRate = samplingRate;
+                    if (isIngress)
+                    {
+                        stats.ingressByteCountCurrent += uint64_t(frameLength);
+                        stats.ingresspacketCountCurrent += 1;
+                    }
+                    else
+                    {
+                        stats.egressByteCountCurrent += uint64_t(frameLength);
+                        stats.egresspacketCountCurrent += 1;
+                    }
+                    stats.packetQueue.push({frameLength, nowSteady});
+                }
+
+                {
+                    std::shared_lock<std::shared_mutex> lk(m_allPathMapMutex);
+                    if (!m_allPathMap.count({key.srcIP, key.dstIP}))
+                    {
+                        continue;
+                    }
+                }
+
+                if (isIngress)
+                {
+                    if (auto edgeOpt = m_topologyAndFlowMonitor->findReverseEdgeByAgentIpAndPort(
+                            {agentIp, relevantPort}))
+                    {
+                        m_topologyAndFlowMonitor->touchEdgeFlow(edgeOpt.value(), key);
+                    }
+                }
+                else if (auto edgeOpt =
+                             m_topologyAndFlowMonitor->findEdgeByAgentIpAndPort(
+                                 {agentIp, relevantPort}))
+                {
+                    m_topologyAndFlowMonitor->touchEdgeFlow(edgeOpt.value(), key);
+                }
+            }
+        }
+    }
+}
+
+void
 FlowLinkUsageCollector::handlePacket(char* buffer, size_t len)
 {
     if (buffer == nullptr)
     {
         return;
     }
+    if (len > 0 && (buffer[0] == '{' || buffer[0] == '['))
+    {
+        try
+        {
+            std::string jsonStr(buffer, len);
+            nlohmann::json payload = nlohmann::json::parse(jsonStr);
+            handleAggregatedSFlowJson(payload);
+        }
+        catch (const nlohmann::json::parse_error& e)
+        {
+            SPDLOG_LOGGER_ERROR(Logger::instance(), "JSON parsing error: {}", e.what());
+        }
+        return;
+    }
+
+    SPDLOG_LOGGER_WARN(Logger::instance(),
+                       "Ignoring non-JSON sFlow packet because binary ingestion is disabled");
+    return;
+    
+    // currently disable.
+
     if (len < 7 * 4)
     {
         return; // need at least header up to sampleCount
