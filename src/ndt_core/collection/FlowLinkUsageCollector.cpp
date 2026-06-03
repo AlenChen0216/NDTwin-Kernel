@@ -674,7 +674,6 @@ void
 FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
 {
     const int64_t nowSteady = utils::getCurrentTimeMillisSteadyClock();
-    const int64_t nowSystem = utils::getCurrentTimeMillisSystemClock();
     const uint8_t TCP_ACK_FLAG = 0x10;
     const uint32_t PURE_ACK_SIZE_THRESHOLD = 80;
 
@@ -803,7 +802,10 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                 const uint32_t agentIp = agentData.value("aip", 0U);
                 uint32_t inputPort = agentData.value("in_if", 0U);
                 uint32_t outputPort = agentData.value("out_if", 0U);
-                const uint32_t frameLength = agentData.value("frame_length", 0U);
+                const uint32_t frameLength = agentData.value("byte_cnt", 0U);
+                const uint32_t packetCount = agentData.value("pkt_cnt", 0U);
+                const int64_t firstSeen = agentData.value("start_time", 0LL);
+                const int64_t lastSeen = agentData.value("end_time", 0LL);
                 const uint32_t samplingRate = agentData.value("sampling_rate", 1U);
                 const uint8_t tcpFlag = agentData.value("tcp_flag", 0U);
 
@@ -812,6 +814,7 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     std::unique_lock lock(m_ifIndexMapMutex);
                     inputPort = m_ifIndexToOfportMap[inputPort];
                     outputPort = m_ifIndexToOfportMap[outputPort];
+                    
                 }
 
                 const bool isIngress = (inputPort != 0);
@@ -835,9 +838,9 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     auto& info = m_flowInfoTable[key];
                     if (info.startTime == 0)
                     {
-                        info.startTime = nowSystem;
+                        info.startTime = firstSeen;
                     }
-                    info.endTime = nowSystem;
+                    info.endTime = lastSeen;
                     info.isAck = isAckPacket;
                     info.isPureAck = isPureAck;
 
@@ -846,12 +849,12 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     if (isIngress)
                     {
                         stats.ingressByteCountCurrent += uint64_t(frameLength);
-                        stats.ingresspacketCountCurrent += 1;
+                        stats.ingresspacketCountCurrent += uint64_t(packetCount);
                     }
                     else
                     {
                         stats.egressByteCountCurrent += uint64_t(frameLength);
-                        stats.egresspacketCountCurrent += 1;
+                        stats.egresspacketCountCurrent += uint64_t(packetCount);
                     }
                     stats.packetQueue.push({frameLength, nowSteady});
                 }
