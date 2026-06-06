@@ -1,0 +1,80 @@
+[
+    {
+        "dst_ip": 134217738,
+        "dst_port": 12689,
+        "estimated_flow_sending_rate_bps_in_the_last_sec": 0,
+        "estimated_flow_sending_rate_bps_in_the_proceeding_1sec_timeslot": 15698880000,
+        "estimated_packet_rate_in_the_last_sec": 0,
+        "estimated_packet_rate_in_the_proceeding_1sec_timeslot": 392472000,
+        "first_sampled_time": "2026-06-07 01:37:04",
+        "latest_sampled_time": "2026-06-07 01:37:04",
+        "path": [
+            {
+                "interface": 10,
+                "node": 671088650
+            },
+            {
+                "interface": 2,
+                "node": 2
+            },
+            {
+                "interface": 1,
+                "node": 6
+            },
+            {
+                "interface": 10,
+                "node": 1
+            },
+            {
+                "interface": 0,
+                "node": 134217738
+            }
+        ],
+        "protocol_id": 17,
+        "src_ip": 671088650,
+        "src_port": 54092
+    },
+    {
+        "dst_ip": 1677721610,
+        "dst_port": 38400,
+        "estimated_flow_sending_rate_bps_in_the_last_sec": 0,
+        "estimated_flow_sending_rate_bps_in_the_proceeding_1sec_timeslot": 20457032000,
+        "estimated_packet_rate_in_the_last_sec": 0,
+        "estimated_packet_rate_in_the_proceeding_1sec_timeslot": 511425800,
+        "first_sampled_time": "2026-06-07 01:37:04",
+        "latest_sampled_time": "2026-06-07 01:37:04",
+        "path": [
+            {
+                "interface": 3,
+                "node": 16777226
+            },
+            {
+                "interface": 1,
+                "node": 1
+            },
+            {
+                "interface": 4,
+                "node": 5
+            },
+            {
+                "interface": 3,
+                "node": 10
+            },
+            {
+                "interface": 2,
+                "node": 7
+            },
+            {
+                "interface": 6,
+                "node": 4
+            },
+            {
+                "interface": 0,
+                "node": 1677721610
+            }
+        ],
+        "protocol_id": 17,
+        "src_ip": 16777226,
+        "src_port": 23282
+    }
+]

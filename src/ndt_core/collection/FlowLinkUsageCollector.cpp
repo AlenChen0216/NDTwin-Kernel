@@ -674,6 +674,7 @@ void
 FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
 {
     const int64_t nowSteady = utils::getCurrentTimeMillisSteadyClock();
+    const int64_t nowSystem = utils::getCurrentTimeMillisSystemClock();
     const uint8_t TCP_ACK_FLAG = 0x10;
     const uint32_t PURE_ACK_SIZE_THRESHOLD = 80;
 
@@ -693,7 +694,7 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     }
                     else
                     {
-                        agentIp = agentIpIt->get<uint32_t>();
+                        agentIp = htonl(agentIpIt->get<uint32_t>());
                     }
                 }
                 catch (const std::exception& e)
@@ -770,11 +771,13 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
     {
         for (const auto& flowMap : payload["flowMap"])
         {
-            const uint32_t srcIp = flowMap.value("src_ip", 0U);
-            const uint32_t dstIp = flowMap.value("dst_ip", 0U);
+            const uint32_t srcIp = htonl(flowMap.value("src_ip", 0U));
+            const uint32_t dstIp = htonl(flowMap.value("dst_ip", 0U));
             const uint16_t srcPort = flowMap.value("src_port", 0U);
             const uint16_t dstPort = flowMap.value("dst_port", 0U);
             const uint8_t protocol = flowMap.value("protocol", 0U);
+            const int64_t firstSeen = flowMap.value("start_time", 0LL);
+            const int64_t lastSeen = flowMap.value("end_time", 0LL);
 
             if (protocol != 6 && protocol != 17 && protocol != 1)
             {
@@ -799,23 +802,13 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
 
             for (const auto& agentData : flowMap["agent"])
             {
-                const uint32_t agentIp = agentData.value("aip", 0U);
+                const uint32_t agentIp = htonl(agentData.value("aip", 0U));
                 uint32_t inputPort = agentData.value("in_if", 0U);
                 uint32_t outputPort = agentData.value("out_if", 0U);
                 const uint32_t frameLength = agentData.value("byte_cnt", 0U);
-                const uint32_t packetCount = agentData.value("pkt_cnt", 0U);
-                const int64_t firstSeen = agentData.value("start_time", 0LL);
-                const int64_t lastSeen = agentData.value("end_time", 0LL);
+                const uint32_t packetCount = agentData.value("packet_cnt", 0U);
                 const uint32_t samplingRate = agentData.value("sampling_rate", 1U);
                 const uint8_t tcpFlag = agentData.value("tcp_flag", 0U);
-
-                if (m_mode == utils::MININET)
-                {
-                    std::unique_lock lock(m_ifIndexMapMutex);
-                    inputPort = m_ifIndexToOfportMap[inputPort];
-                    outputPort = m_ifIndexToOfportMap[outputPort];
-                    
-                }
 
                 const bool isIngress = (inputPort != 0);
                 const uint32_t relevantPort = isIngress ? inputPort : outputPort;
@@ -838,9 +831,9 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     auto& info = m_flowInfoTable[key];
                     if (info.startTime == 0)
                     {
-                        info.startTime = firstSeen;
+                        info.startTime = (firstSeen > 0) ? firstSeen : nowSystem;
                     }
-                    info.endTime = lastSeen;
+                    info.endTime = (max)(info.endTime, (lastSeen > 0) ? lastSeen : nowSystem);
                     info.isAck = isAckPacket;
                     info.isPureAck = isPureAck;
 
