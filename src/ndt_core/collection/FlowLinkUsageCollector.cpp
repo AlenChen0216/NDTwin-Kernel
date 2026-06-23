@@ -719,29 +719,45 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
             {
                 std::unique_lock<std::shared_mutex> lk(m_counterReportsMutex);
                 auto& st = m_counterReports[agentIpAndPort];
-                const int64_t interval = (nowSteady - st.lastReportTimestampInMilliseconds) / 1000;
-
-                if (interval > 0 && st.lastReportTimestampInMilliseconds != 0)
+                if (st.lastReportTimestampInMilliseconds == 0)
                 {
-                    uint64_t avgIn = 0;
-                    uint64_t avgOut = 0;
-                    bool inNoOverflow = false;
-                    bool outNoOverflow = false;
+                    // The first cumulative report only establishes a baseline.
+                    st.lastReportTimestampInMilliseconds = nowSteady;
+                    st.lastReceivedInputOctets = inputOctets;
+                    st.lastReceivedOutputOctets = outputOctets;
+                    continue;
+                }
 
-                    if (inputOctets >= st.lastReceivedInputOctets)
-                    {
-                        avgIn = (inputOctets - st.lastReceivedInputOctets) * 8 / interval;
-                        inNoOverflow = true;
-                    }
-                    if (outputOctets >= st.lastReceivedOutputOctets)
-                    {
-                        avgOut = (outputOctets - st.lastReceivedOutputOctets) * 8 / interval;
-                        outNoOverflow = true;
-                    }
+                const int64_t elapsedMs = nowSteady - st.lastReportTimestampInMilliseconds;
+                if (elapsedMs <= 0)
+                {
+                    // Preserve the previous baseline for duplicate or out-of-order reports.
+                    continue;
+                }
+
+                const bool inputCounterIsMonotonic = inputOctets >= st.lastReceivedInputOctets;
+                const bool outputCounterIsMonotonic = outputOctets >= st.lastReceivedOutputOctets;
+
+                if (inputCounterIsMonotonic && outputCounterIsMonotonic && interfaceSpeed > 0)
+                {
+                    const uint64_t inputOctetsDiff = inputOctets - st.lastReceivedInputOctets;
+                    const uint64_t outputOctetsDiff = outputOctets - st.lastReceivedOutputOctets;
+
+                    const auto bitsPerSecond = [elapsedMs](uint64_t octets) {
+                        const unsigned __int128 rate =
+                            static_cast<unsigned __int128>(octets) * 8000U /
+                            static_cast<uint64_t>(elapsedMs);
+                        return rate > static_cast<unsigned __int128>(UINT64_MAX)
+                                   ? UINT64_MAX
+                                   : static_cast<uint64_t>(rate);
+                    };
+
+                    const uint64_t avgIn = bitsPerSecond(inputOctetsDiff);
+                    const uint64_t avgOut = bitsPerSecond(outputOctetsDiff);
 
                     leftIn = (avgIn > interfaceSpeed) ? 0 : (interfaceSpeed - avgIn);
                     leftOut = (avgOut > interfaceSpeed) ? 0 : (interfaceSpeed - avgOut);
-                    shouldUpdateTopo = inNoOverflow && outNoOverflow;
+                    shouldUpdateTopo = true;
 
                     SPDLOG_LOGGER_TRACE(Logger::instance(),
                                         "JSON left_in in SFlow Collector: {} (bps)",
@@ -751,6 +767,8 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                                         leftOut);
                 }
 
+                // Advance after a usable interval. A decreasing counter establishes a new
+                // baseline after an agent reset without producing a topology update.
                 st.lastReportTimestampInMilliseconds = nowSteady;
                 st.lastReceivedInputOctets = inputOctets;
                 st.lastReceivedOutputOctets = outputOctets;
