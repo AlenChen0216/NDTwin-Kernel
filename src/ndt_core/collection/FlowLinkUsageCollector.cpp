@@ -743,13 +743,13 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     const uint64_t inputOctetsDiff = inputOctets - st.lastReceivedInputOctets;
                     const uint64_t outputOctetsDiff = outputOctets - st.lastReceivedOutputOctets;
 
-                    const auto bitsPerSecond = [elapsedMs](uint64_t octets) {
-                        const unsigned __int128 rate =
-                            static_cast<unsigned __int128>(octets) * 8000U /
-                            static_cast<uint64_t>(elapsedMs);
-                        return rate > static_cast<unsigned __int128>(UINT64_MAX)
-                                   ? UINT64_MAX
-                                   : static_cast<uint64_t>(rate);
+                    const auto bitsPerSecond = [elapsedMs](uint64_t octets) -> uint64_t {
+                        // Avoid overflow: calculate (octets * 8000) / elapsedMs safely
+                        // using double to prevent overflow with standard C++ types
+                        if (octets == 0 || elapsedMs == 0)
+                            return 0;
+                        double rate = static_cast<double>(octets) * 8000.0 / static_cast<double>(elapsedMs);
+                        return rate > static_cast<double>(UINT64_MAX) ? UINT64_MAX : static_cast<uint64_t>(rate);
                     };
 
                     const uint64_t avgIn = bitsPerSecond(inputOctetsDiff);
@@ -850,7 +850,10 @@ FlowLinkUsageCollector::handleAggregatedSFlowJson(const nlohmann::json& payload)
                     if (info.startTime == 0)
                     {
                         info.startTime = (firstSeen > 0) ? firstSeen : nowSystem;
+                    }else{
+                        info.startTime = (min)(info.startTime, firstSeen);
                     }
+
                     info.endTime = (max)(info.endTime, (lastSeen > 0) ? lastSeen : nowSystem);
                     info.isAck = isAckPacket;
                     info.isPureAck = isPureAck;
