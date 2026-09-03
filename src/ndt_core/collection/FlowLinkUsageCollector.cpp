@@ -428,7 +428,9 @@ updateAtomicMax(std::atomic_uint64_t& target, uint64_t value)
 }
 
 void
-FlowLinkUsageCollector::start(size_t numWorkers, size_t queueCapacity)
+FlowLinkUsageCollector::start(size_t numWorkers,
+                              size_t queueCapacity,
+                              bool enableControllerIntegration)
 {
     SPDLOG_LOGGER_INFO(Logger::instance(), "Collector Starts Up");
 
@@ -446,8 +448,11 @@ FlowLinkUsageCollector::start(size_t numWorkers, size_t queueCapacity)
         populateIfIndexToOfportMap();
     }
 
-    // Call All Destination When Initialize
-    fetchAllDestinationPaths();
+    if (enableControllerIntegration)
+    {
+        // Call All Destination When Initialize
+        fetchAllDestinationPaths();
+    }
 
     m_running.store(true);
     std::promise<void> startupPromise;
@@ -3166,6 +3171,41 @@ FlowLinkUsageCollector::getFlowInfoJson()
         for (const auto& [flowKey, flowInfo] : shard.table)
         {
             nlohmann::json j;
+            nlohmann::json agentPacketCounters = nlohmann::json::array();
+            __uint128_t sampledPacketTotal = 0;
+            __uint128_t estimatedPacketTotal = 0;
+            uint64_t reportingAgentCount = 0;
+
+            const auto clampToUint64 = [](__uint128_t value) {
+                return value > static_cast<__uint128_t>(UINT64_MAX)
+                           ? UINT64_MAX
+                           : static_cast<uint64_t>(value);
+            };
+
+            for (const auto& [agentKey, stats] : flowInfo.agentFlowStats)
+            {
+                const __uint128_t sampledCount =
+                    static_cast<__uint128_t>(stats.ingresspacketCountCurrent) +
+                    static_cast<__uint128_t>(stats.egresspacketCountCurrent);
+                const uint32_t effectiveSamplingRate = stats.samplingRate == 0 ? 1 : stats.samplingRate;
+                const __uint128_t estimatedCount = sampledCount * effectiveSamplingRate;
+
+                agentPacketCounters.push_back(
+                    {{"agent_ip", agentKey.agentIP},
+                     {"interface_port", agentKey.interfacePort},
+                     {"sampling_rate", effectiveSamplingRate},
+                     {"ingress_sampled_packet_count", stats.ingresspacketCountCurrent},
+                     {"egress_sampled_packet_count", stats.egresspacketCountCurrent},
+                     {"sampled_packet_count", clampToUint64(sampledCount)},
+                     {"estimated_packet_count", clampToUint64(estimatedCount)}});
+
+                if (sampledCount != 0)
+                {
+                    sampledPacketTotal += sampledCount;
+                    estimatedPacketTotal += estimatedCount;
+                    ++reportingAgentCount;
+                }
+            }
 
             j["src_ip"] = flowKey.srcIP;
             j["dst_ip"] = flowKey.dstIP;
@@ -3194,6 +3234,11 @@ FlowLinkUsageCollector::getFlowInfoJson()
             }
 
             j["avg_non_zero_hop_cumulative_byte_count"] = flowInfo.avgNonZeroHopCumulativeByteCount;
+            j["sampled_packet_count"] =
+                reportingAgentCount == 0 ? 0 : clampToUint64(sampledPacketTotal / reportingAgentCount);
+            j["estimated_packet_count"] =
+                reportingAgentCount == 0 ? 0 : clampToUint64(estimatedPacketTotal / reportingAgentCount);
+            j["agent_packet_counters"] = std::move(agentPacketCounters);
 
             result.push_back(j);
         }

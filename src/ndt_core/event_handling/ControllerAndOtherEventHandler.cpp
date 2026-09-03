@@ -52,7 +52,8 @@ ControllerAndOtherEventHandler::ControllerAndOtherEventHandler(
     std::shared_ptr<Controller> ctrl,
     std::shared_ptr<LockManager> lockManager,
     int mode,
-    std::string api_url)
+    std::string api_url,
+    bool collectorOnly)
     : m_ioContext(ioc),
       m_topologyAndFlowMonitor(std::move(topologyAndFlowMonitor)),
       m_flowLinkUsageCollector(std::move(collector)),
@@ -65,6 +66,7 @@ ControllerAndOtherEventHandler::ControllerAndOtherEventHandler(
       m_controller(std::move(ctrl)),
       m_mode(static_cast<utils::DeploymentMode>(mode)),
       m_apiUrl(std::move(api_url)),
+      m_collectorOnly(collectorOnly),
       m_lockManager(std::move(lockManager))
 {
 }
@@ -242,7 +244,8 @@ ControllerAndOtherEventHandler::doAccept()
                                           m_intentTranslator,
                                           m_historicalDataManager,
                                           m_controller,
-                                          m_lockManager)
+                                          m_lockManager,
+                                          m_collectorOnly)
                 ->start();
         }
 

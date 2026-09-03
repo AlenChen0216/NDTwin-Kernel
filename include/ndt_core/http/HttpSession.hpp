@@ -61,7 +61,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession>
         std::shared_ptr<IntentTranslator> intentTranslator,
         std::shared_ptr<HistoricalDataManager> historicalDataManager,
         std::shared_ptr<Controller> ctrl,
-        std::shared_ptr<LockManager> lockManager);
+        std::shared_ptr<LockManager> lockManager,
+        bool collectorOnly = false);
 
     /**
      * @brief Starts the asynchronous operation for the session.
@@ -678,4 +679,5 @@ class HttpSession : public std::enable_shared_from_this<HttpSession>
     std::shared_ptr<HistoricalDataManager> m_historicalDataManager;
     std::shared_ptr<Controller> m_controller;
     std::shared_ptr<LockManager> m_lockManager;
+    bool m_collectorOnly = false;
 };

@@ -20,11 +20,13 @@
 #include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 std::string SIM_SERVER_URL = AppConfig::SIM_SERVER_URL;
@@ -41,6 +43,19 @@ void
 handleSigint(int)
 {
     gShutdownRequested.store(true);
+}
+
+bool
+hasCollectorOnlyFlag(int argc, char* argv[])
+{
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::string_view(argv[i]) == "--collector-only")
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 DeploymentConfig promptDeploymentConfig() {
@@ -100,23 +115,99 @@ promptOpenAIModel()
 int
 main(int argc, char* argv[])
 {
+    const bool collectorOnly = hasCollectorOnlyFlag(argc, argv);
+    auto cfg = Logger::parse_cli_args(argc, argv);
+
     // Temporarily use command line prompt to configure running mode.
-    DeploymentConfig config = promptDeploymentConfig();
+    DeploymentConfig config = collectorOnly ? DeploymentConfig{utils::TESTBED, false}
+                                            : promptDeploymentConfig();
     int mode = config.mode; 
 
-    if (mode == 1) {
+    if (collectorOnly) {
+        std::cout << "Running in collector-only environment.\n";
+    } else if (mode == 1) {
         std::cout << "Running in Mininet environment.\n";
     } else {
         std::cout << "Running in Remote Testbed environment.\n";
     }
 
-    auto cfg = Logger::parse_cli_args(argc, argv);
     Logger::init(cfg);
     SPDLOG_LOGGER_INFO(Logger::instance(), "Logger Loads Successfully! level");
 
     std::signal(SIGINT, handleSigint);
 
     net::io_context ioc{1};
+
+    if (collectorOnly)
+    {
+        auto graph = std::make_shared<Graph>();
+        auto graphMutex = std::make_shared<std::shared_mutex>();
+        auto eventBus = std::make_shared<EventBus>();
+        auto classifier = std::make_shared<ndtClassifier::Classifier>();
+        auto topologyAndFlowMonitor =
+            std::make_shared<TopologyAndFlowMonitor>(graph, graphMutex, eventBus, mode);
+        auto collector = std::make_shared<sflow::FlowLinkUsageCollector>(
+            topologyAndFlowMonitor,
+            std::shared_ptr<FlowRoutingManager>{},
+            std::shared_ptr<DeviceConfigurationAndPowerManager>{},
+            eventBus,
+            mode,
+            classifier);
+        auto lockManager = std::make_shared<LockManager>();
+        auto handler = std::make_shared<ControllerAndOtherEventHandler>(
+            ioc,
+            topologyAndFlowMonitor,
+            collector,
+            std::shared_ptr<FlowRoutingManager>{},
+            std::shared_ptr<DeviceConfigurationAndPowerManager>{},
+            eventBus,
+            std::shared_ptr<ApplicationManager>{},
+            std::shared_ptr<SimulationRequestManager>{},
+            std::shared_ptr<IntentTranslator>{},
+            std::shared_ptr<HistoricalDataManager>{},
+            std::shared_ptr<Controller>{},
+            lockManager,
+            mode,
+            "http://localhost:8000/ndt",
+            true);
+
+        bool collectorStarted = false;
+        bool handlerStartAttempted = false;
+        int exitCode = EXIT_SUCCESS;
+        try
+        {
+            collector->start(10, 16384, false);
+            collectorStarted = true;
+            handlerStartAttempted = true;
+            handler->start();
+
+            while (!gShutdownRequested.load())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+            SPDLOG_LOGGER_INFO(Logger::instance(), "Collector-only shutdown requested.");
+        }
+        catch (const std::exception& e)
+        {
+            exitCode = EXIT_FAILURE;
+            SPDLOG_LOGGER_ERROR(Logger::instance(), "Collector-only startup failed: {}", e.what());
+        }
+        catch (...)
+        {
+            exitCode = EXIT_FAILURE;
+            SPDLOG_LOGGER_ERROR(Logger::instance(), "Collector-only startup failed unexpectedly.");
+        }
+
+        if (handlerStartAttempted)
+        {
+            handler->stop();
+        }
+        if (collectorStarted)
+        {
+            collector->stop();
+        }
+        return exitCode;
+    }
 
     auto graph = std::make_shared<Graph>();
     auto graphMutex = std::make_shared<std::shared_mutex>();

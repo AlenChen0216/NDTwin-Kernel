@@ -78,7 +78,8 @@ class ControllerAndOtherEventHandler
         std::shared_ptr<Controller> ctrl,
         std::shared_ptr<LockManager> lockManager,
         int mode,
-        std::string api_url = "http://localhost:8000/ndt");
+        std::string api_url = "http://localhost:8000/ndt",
+        bool collectorOnly = false);
     ~ControllerAndOtherEventHandler();
 
     /**
@@ -128,6 +129,7 @@ class ControllerAndOtherEventHandler
 
     utils::DeploymentMode m_mode;
     std::string m_apiUrl;
+    bool m_collectorOnly = false;
 
     std::mutex m_socketsMutex;
     std::unordered_set<std::shared_ptr<tcp::socket>> m_activeSockets;

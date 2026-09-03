@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -37,7 +38,8 @@ HttpSession::HttpSession(
     std::shared_ptr<IntentTranslator> intentTranslator,
     std::shared_ptr<HistoricalDataManager> historicalDataManager,
     std::shared_ptr<Controller> ctrl,
-    std::shared_ptr<LockManager> lockManager)
+    std::shared_ptr<LockManager> lockManager,
+    bool collectorOnly)
     : m_socket(std::move(socket)),
       m_topologyAndFlowMonitor(std::move(topologyAndFlowMonitor)),
       m_eventBus(std::move(eventBus)),
@@ -50,9 +52,65 @@ HttpSession::HttpSession(
       m_intentTranslator(std::move(intentTranslator)),
       m_historicalDataManager(std::move(historicalDataManager)),
       m_controller(std::move(ctrl)),
-      m_lockManager(std::move(lockManager))
+      m_lockManager(std::move(lockManager)),
+      m_collectorOnly(collectorOnly)
 {
 }
+
+namespace
+{
+std::optional<std::string_view>
+collectorOnlyUnavailableService(std::string_view target)
+{
+    if (target == "/ndt/get_switch_openflow_table_entries" ||
+        target.starts_with("/ndt/get_cpu_utilization") ||
+        target.starts_with("/ndt/get_memory_utilization") ||
+        target.starts_with("/ndt/get_temperature"))
+    {
+        return "device_management";
+    }
+
+    if (target == "/ndt/get_power_report" ||
+        target.starts_with("/ndt/get_switches_power_state") ||
+        target.starts_with("/ndt/set_switches_power_state"))
+    {
+        return "power_management";
+    }
+
+    if (target == "/ndt/install_flow_entry" || target == "/ndt/delete_flow_entry" ||
+        target == "/ndt/modify_flow_entry" || target == "/ndt/install_group_entry" ||
+        target == "/ndt/delete_group_entry" || target == "/ndt/modify_group_entry" ||
+        target == "/ndt/install_meter_entry" || target == "/ndt/delete_meter_entry" ||
+        target == "/ndt/modify_meter_entry" ||
+        target == "/ndt/install_flow_entries_modify_flow_entries_and_delete_flow_entries")
+    {
+        return "ryu";
+    }
+
+    if (target.starts_with("/ndt/received_a_simulation_case") ||
+        target.starts_with("/ndt/simulation_completed"))
+    {
+        return "simulation_management";
+    }
+
+    if (target.starts_with("/ndt/app_register"))
+    {
+        return "application_management";
+    }
+
+    if (target.starts_with("/ndt/intent_translator/text"))
+    {
+        return "intent_translator";
+    }
+
+    if (target.starts_with("/ndt/historical_logging"))
+    {
+        return "historical_logging";
+    }
+
+    return std::nullopt;
+}
+} // namespace
 
 void
 HttpSession::start()
@@ -122,6 +180,22 @@ HttpSession::handleRequest()
             m_res = response;
             writeResponse();
             return;
+        }
+
+        if (m_collectorOnly)
+        {
+            if (const auto service = collectorOnlyUnavailableService(target))
+            {
+                response->result(http::status::service_unavailable);
+                response->body() = json{{"status", "error"},
+                                        {"error", "service_unavailable"},
+                                        {"mode", "collector_only"},
+                                        {"service", *service}}
+                                      .dump();
+                m_res = response;
+                writeResponse();
+                return;
+            }
         }
 
         // --- API ROUTING ---

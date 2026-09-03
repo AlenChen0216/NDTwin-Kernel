@@ -96,7 +96,8 @@ class FlowLinkUsageCollector
      * @param queueCapacity   Capacity of each per-worker queue (bounded buffering per worker).
      */
     void start(size_t numWorkers = std::thread::hardware_concurrency(),
-               size_t queueCapacity = 1024);
+               size_t queueCapacity = 1024,
+               bool enableControllerIntegration = true);
     /**
      * @brief Stop all worker threads and release the selected receive backend.
      *

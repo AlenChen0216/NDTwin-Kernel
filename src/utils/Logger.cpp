@@ -39,7 +39,8 @@ Logger::parse_cli_args(int argc, char* argv[])
         else if (arg == "--help" || arg == "-h")
         {
             std::cout << "Usage: " << argv[0]
-                      << " [--logfile|-f] [--loglevel|-l <level>]\n"
+                      << " [--collector-only] [--logfile|-f] [--loglevel|-l <level>]\n"
+                         "  --collector-only  run sFlow ingestion and the safe HTTP API without Ryu or other services\n"
                          "  --logfile, -f       also write logs to netdt.log\n"
                          "  --loglevel, -l lvl  set log level: trace, debug, info, "
                          "warn, err, critical, off\n";
