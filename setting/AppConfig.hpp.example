@@ -1,5 +1,8 @@
 #pragma once
+#include <cstdint>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace AppConfig {
     static const std::string TOPOLOGY_FILE = "../setting/StaticNetworkTopology_ipAlias4_9Switches_all_1g_cable.json";
@@ -7,4 +10,22 @@ namespace AppConfig {
     static const std::string GW_IP = "localhost";
     static const std::string RYU_IP_AND_PORT = "localhost:8080";
     static const std::string TOPOLOGY_FILE_MININET = "../setting/StaticNetworkTopologyMininet_10Switches.json";
+
+    // Keep this false unless NDTWIN_ENABLE_DPDK=ON and the configured NIC is bound to DPDK.
+    inline constexpr bool USE_DPDK = false;
+    inline constexpr std::string_view DPDK_DEVICE = "0000:02:00.0";
+    inline constexpr std::string_view DPDK_COLLECTOR_IPV4 = "10.10.10.248";
+    inline const std::vector<std::string> DPDK_EAL_ARGS = {
+        "-l", "2",
+        "-n", "4",
+        "-a", "0000:02:00.0",
+        "--in-memory",
+        "--file-prefix=ndtwin"
+    };
+    inline constexpr uint16_t DPDK_MTU = 1500;
+    inline constexpr uint16_t DPDK_RX_DESCRIPTORS = 1024;
+    inline constexpr uint32_t DPDK_MBUF_COUNT = 16384;
+    inline constexpr uint32_t DPDK_MAX_FRAGMENTED_FLOWS = 1024;
+    inline constexpr uint32_t DPDK_FRAGMENT_TTL_MS = 1000;
+    inline constexpr uint32_t DPDK_MAX_UDP_PAYLOAD = 8192;
 }

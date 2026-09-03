@@ -191,7 +191,8 @@ main(int argc, char* argv[])
                                                          mode);
 
     topologyAndFlowMonitor->start();
-    collector->start(20, 4096);
+    // collector->start(20, 16384);
+    collector->start(10, 16384);
     dataManager->start();
     handler->start();
     deviceConfigurationAndPowerManager->start();

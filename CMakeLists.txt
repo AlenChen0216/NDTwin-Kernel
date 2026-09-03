@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.16)
 project(NetworkDigitalTwin LANGUAGES CXX)
 
+option(NDTWIN_ENABLE_DPDK "Build the optional DPDK sFlow receiver" OFF)
+option(NDTWIN_USE_BLOCKING_RECVMMSG "Build the socket receiver without poll()" OFF)
+option(NDTWIN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+if(NDTWIN_ENABLE_DPDK)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(DPDK REQUIRED IMPORTED_TARGET libdpdk>=23.11)
+endif()
+
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC: always use color
     add_compile_options(-fdiagnostics-color=always)
@@ -50,8 +59,12 @@ find_package(Boost 1.83 REQUIRED COMPONENTS url system)
 add_compile_options(
     -Wall -Wextra -Wpedantic -Wno-unused-parameter -Wunused
     -Wunused-function -Wunused-variable -Wunused-local-typedefs
-    -Werror -pthread
+    -pthread
 )
+
+if(NDTWIN_WARNINGS_AS_ERRORS)
+    add_compile_options(-Werror)
+endif()
 
 # --- SPDLOG Active Level ---
 if(NOT DEFINED SPDLOG_ACTIVE_LEVEL)
@@ -113,4 +126,3 @@ target_link_libraries(ndtwin_kernel PRIVATE
     Boost::system
     Boost::url
 )
-

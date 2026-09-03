@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>            // for atomic
 #include <cstdint>           // for uint32_t
+#include <future>            // for promise
 #include <map>               // for map
 #include <memory>            // for shared_ptr
 #include <mutex>             // for mutex
@@ -34,7 +35,7 @@ namespace sflow
 #define BUFFER_SIZE 65535
 #define FLOW_IDLE_TIMEOUT 15000 // milliseconds
 
-struct Packet; // forward declare
+struct ReceiveBatch; // forward declare
 template <typename T>
 class SPSCQueue; // forward declare template
 
@@ -72,12 +73,13 @@ class FlowLinkUsageCollector
     /**
      * @brief Start sFlow reception and background maintenance threads.
      *
-     * This function creates/opens a non-blocking UDP socket bound to SFLOW_PORT and
-     * launches background threads for packet processing and maintenance.
+     * This function initializes the selected receive backend (the default UDP socket
+     * or the optional DPDK receiver) and launches background threads for packet
+     * processing and maintenance. It throws if the selected backend cannot start.
      *
      * Threads started:
-     *  - RX thread: polls/recvmmsg() to read sFlow datagrams in batches and dispatches
-     *    them to per-worker queues (round-robin).
+     *  - RX thread: receives sFlow datagrams in batches and dispatches them to
+     *    per-worker queues (round-robin).
      *  - Worker threads (numWorkers): parse/process packets from their assigned queues.
      *  - Periodic maintenance: average-rate/link-usage calculation.
      *  - Idle-flow purge: removes stale flow entries.
@@ -96,9 +98,9 @@ class FlowLinkUsageCollector
     void start(size_t numWorkers = std::thread::hardware_concurrency(),
                size_t queueCapacity = 1024);
     /**
-     * @brief Stop all worker threads and close the sFlow socket.
+     * @brief Stop all worker threads and release the selected receive backend.
      *
-     * Signals threads to exit (m_running=false), joins them, and releases socket resources.
+     * Signals threads to exit (m_running=false), joins them, and releases backend resources.
      * Safe to call during shutdown.
      */
     void stop();
@@ -159,13 +161,20 @@ class FlowLinkUsageCollector
 
     json getPathBetweenHostsJson(const std::string& srcHostName, const std::string& dstHostName);
 
+    nlohmann::json getReceivedPacket();
+
   private:
     static constexpr size_t FLOW_TABLE_SHARD_COUNT = 1024;
 
     struct FlowTableShard
     {
       mutable std::shared_mutex mutex;
-      std::unordered_map<FlowKey, FlowInfo, FlowKeyHash> table;
+        std::unordered_map<FlowKey, FlowInfo, FlowKeyHash> table;
+    };
+
+    struct alignas(64) WorkerMetrics
+    {
+        std::atomic_uint64_t processedPackets{0};
     };
 
     std::array<FlowTableShard, FLOW_TABLE_SHARD_COUNT> m_flowInfoTableShards;
@@ -179,7 +188,15 @@ class FlowLinkUsageCollector
     void calAvgFlowSendingRatesPeriodically();
     void calAvgFlowSendingRatesImmediately();
     void testCalAvgFlowSendingRatesRandomly();
-    void run(size_t numWorkers, size_t queueCapacity);
+    void run(size_t numWorkers, size_t queueCapacity, std::promise<void> startupPromise);
+    void initializeSocketReceiver();
+    void runSocketReceiver(size_t numWorkers);
+    void initializeDpdkReceiver();
+    void runDpdkReceiver(size_t numWorkers);
+    void cleanupDpdkReceiver();
+    void notifyAndJoinWorkers();
+    bool enqueueBatch(ReceiveBatch&& batch, size_t numWorkers);
+    bool enqueuePayload(const void* payload, size_t length, size_t numWorkers);
     void handlePacket(char* buffer, size_t len);
     void purgeIdleFlows();
     void fetchAllDestinationPaths();
@@ -197,6 +214,9 @@ class FlowLinkUsageCollector
 
     std::atomic<int> m_sockfd{-1};
     std::atomic<bool> m_running{false};
+
+    struct DpdkState;
+    std::unique_ptr<DpdkState> m_dpdk;
 
     std::thread m_pktRcvThread;
     std::thread m_calAvgFlowSendingRateThreadPeriodically;
@@ -226,12 +246,29 @@ class FlowLinkUsageCollector
 
     std::shared_ptr<ndtClassifier::Classifier> m_classifier;
 
-    std::vector<std::unique_ptr<SPSCQueue<Packet>>> m_queues;
+    std::vector<std::unique_ptr<SPSCQueue<ReceiveBatch>>> m_queues;
+    std::vector<std::unique_ptr<WorkerMetrics>> m_workerMetrics;
     std::vector<std::thread> m_workers;
     std::atomic_uint32_t m_rr{0}; // round-robin index
 
     std::atomic_uint64_t receivedPacketNumFromSocket{0};
     std::atomic_uint64_t addresedSampleNum{0};
+    std::atomic_uint64_t m_receivedPayloadBytes{0};
+    std::atomic_uint64_t m_enqueuedPackets{0};
+    std::atomic_uint64_t m_enqueuedBatches{0};
+    std::atomic_uint64_t m_socketReceiveCalls{0};
+    std::atomic_uint64_t m_socketFullBatches{0};
+    std::atomic_uint64_t m_dpdkReceiveBursts{0};
+    std::atomic_uint64_t m_dpdkReceivedPackets{0};
+    std::atomic_uint64_t m_dpdkFullBursts{0};
+    std::atomic_uint64_t m_handlerTimingSamples{0};
+    std::atomic_uint64_t m_handlerSampleNanos{0};
+    std::atomic_uint64_t m_handlerSampleMaxNanos{0};
+    std::atomic_uint64_t m_purgePasses{0};
+    std::atomic_uint64_t m_purgeScannedFlows{0};
+    std::atomic_uint64_t m_purgedFlows{0};
+    std::atomic_uint64_t m_purgePassNanos{0};
+    std::atomic_uint64_t m_purgePassMaxNanos{0};
 
     mutable std::shared_mutex m_counterReportsMutex;
     mutable std::shared_mutex m_allPathMapMutex;

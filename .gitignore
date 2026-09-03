@@ -1,4 +1,6 @@
 build/
+build-*/
+scripts/
 bin/
 include/utils/AppConfig.hpp
 setting/AppConfig.hpp

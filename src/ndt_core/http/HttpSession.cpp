@@ -293,6 +293,9 @@ HttpSession::handleRequest()
         else if (method == http::verb::post && target.starts_with("/ndt/release_lock"))
         {
             handleReleaseLock(*response);
+        }else if(method == http::verb::get && target == "/ndt/get_received_pkts")
+        {
+            handleGetReceivedPackets(*response);
         }
         else
         {
@@ -514,6 +517,13 @@ HttpSession::handleGetDetectedFlowData(http::response<http::string_body>& res)
 {
     SPDLOG_LOGGER_INFO(Logger::instance(), "Handle Get Detected Flow Data");
     res.body() = m_flowLinkUsageCollector->getFlowInfoJson().dump();
+}
+
+void
+HttpSession::handleGetReceivedPackets(http::response<http::string_body>& res)
+{
+    SPDLOG_LOGGER_INFO(Logger::instance(), "Handle Get Received Packets");
+    res.body() = m_flowLinkUsageCollector->getReceivedPacket().dump();
 }
 
 void

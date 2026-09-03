@@ -646,6 +646,8 @@ class HttpSession : public std::enable_shared_from_this<HttpSession>
     void handleReleaseLock(http::response<http::string_body>& res);
 
     void processFlowBatch(const json& j, http::response<http::string_body>& res);
+    
+    void handleGetReceivedPackets(http::response<http::string_body>& res);
 
     std::function<void()> after_write_;
 
